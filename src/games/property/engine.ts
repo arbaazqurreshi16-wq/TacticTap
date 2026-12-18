@@ -105,11 +105,17 @@ export interface PGPlayer {
 }
 
 export interface Trade {
-  from: number; // buyer seat
-  to: number; // owner seat
-  space: number;
-  price: number;
+  from: number; // proposer seat
+  to: number; // responder seat
+  give: number[]; // spaces the proposer hands over
+  take: number[]; // spaces the proposer asks for
+  /** cash from proposer to responder; negative means the responder pays */
+  cash: number;
+  /** how many counter-offers have been made in this negotiation */
+  counters: number;
 }
+
+export const MAX_COUNTERS = 3;
 
 export interface PGState {
   players: PGPlayer[];
@@ -453,18 +459,75 @@ export function endTurn(prev: PGState, names: Names): PGState {
   return s;
 }
 
+/* ------------------------------------------------------------------ */
+/* Trading                                                              */
+/* ------------------------------------------------------------------ */
+
+/** Lots a player may trade: owned, and no upgrades anywhere in that district. */
+export function tradeable(s: PGState, seat: number) {
+  return s.owner
+    .map((o, i) => (o === seat ? i : -1))
+    .filter((i) => i >= 0)
+    .filter((i) => SPACES[i].group === undefined || groupMembers(SPACES[i].group!).every((j) => s.level[j] === 0));
+}
+
+/** Why a trade can't happen right now, or null if it is valid. */
+export function tradeProblem(s: PGState, t: Omit<Trade, "counters">): string | null {
+  if (t.from === t.to) return "Pick another player.";
+  if (s.players[t.from]?.bankrupt || s.players[t.to]?.bankrupt) return "That player is out of the game.";
+  if (!t.give.length && !t.take.length) return "Add at least one lot to the deal.";
+  const canFrom = tradeable(s, t.from);
+  const canTo = tradeable(s, t.to);
+  if (!t.give.every((i) => canFrom.includes(i))) return "Only lots you own in districts without upgrades can be offered.";
+  if (!t.take.every((i) => canTo.includes(i))) return "Only their lots in districts without upgrades can be requested.";
+  if (t.cash > 0 && s.players[t.from].cash < t.cash) return "Not enough cash for that offer.";
+  if (t.cash < 0 && s.players[t.to].cash < -t.cash) return "They don't have that much cash.";
+  return null;
+}
+
+export function describeTrade(t: Omit<Trade, "counters">, names: Names) {
+  const lots = (xs: number[]) => xs.map((i) => SPACES[i].name).join(", ");
+  const parts: string[] = [];
+  if (t.give.length) parts.push(`${names[t.from]} gives ${lots(t.give)}`);
+  if (t.take.length) parts.push(`${names[t.to]} gives ${lots(t.take)}`);
+  if (t.cash > 0) parts.push(`${names[t.from]} pays $${t.cash}`);
+  if (t.cash < 0) parts.push(`${names[t.to]} pays $${-t.cash}`);
+  return parts.join(" · ");
+}
+
+export function proposeTrade(prev: PGState, offer: Omit<Trade, "counters">, names: Names): PGState {
+  if (prev.trade || tradeProblem(prev, offer)) return prev;
+  const s = clone(prev);
+  s.trade = { ...offer, give: offer.give.slice(), take: offer.take.slice(), counters: 0 };
+  addLog(s, `${names[offer.from]} offers ${names[offer.to]} a trade.`);
+  return s;
+}
+
+/** The responder answers with a new offer of their own; proposer and responder swap roles. */
+export function counterTrade(prev: PGState, counter: { give: number[]; take: number[]; cash: number }, names: Names): PGState {
+  const t = prev.trade;
+  if (!t || t.counters >= MAX_COUNTERS) return prev;
+  const next = { from: t.to, to: t.from, give: counter.give.slice(), take: counter.take.slice(), cash: counter.cash };
+  if (tradeProblem(prev, next)) return prev;
+  const s = clone(prev);
+  s.trade = { ...next, counters: t.counters + 1 };
+  addLog(s, `${names[t.to]} makes a counter-offer.`);
+  return s;
+}
+
 export function settleTrade(prev: PGState, accept: boolean, names: Names): PGState {
   const s = clone(prev);
   const t = s.trade;
   s.trade = null;
   s.tradeAsked = true;
   if (!t) return s;
-  if (accept && s.owner[t.space] === t.to && s.players[t.from].cash >= t.price) {
-    s.players[t.from].cash -= t.price;
-    s.players[t.to].cash += t.price;
-    s.owner[t.space] = t.from;
-    addLog(s, `${names[t.to]} sold ${SPACES[t.space].name} to ${names[t.from]} for $${t.price}.`);
-  } else addLog(s, `${names[t.to]} declined the offer for ${SPACES[t.space].name}.`);
+  if (accept && !tradeProblem(prev, t)) {
+    for (const i of t.give) s.owner[i] = t.to;
+    for (const i of t.take) s.owner[i] = t.from;
+    s.players[t.from].cash -= t.cash;
+    s.players[t.to].cash += t.cash;
+    addLog(s, `Deal! ${describeTrade(t, names)}.`);
+  } else addLog(s, `${names[t.to]} declined ${names[t.from]}'s offer.`);
   return s;
 }
 
@@ -545,8 +608,8 @@ export function aiUpgrades(s: PGState, level: AiLevel): number[] {
   return out;
 }
 
-/** Level 5 only: offer to buy the one property that completes a district. */
-export function aiTradeOffer(s: PGState): Trade | null {
+/** Level 5 only: offer to buy the one lot that completes a district. */
+export function aiTradeOffer(s: PGState): Omit<Trade, "counters"> | null {
   if (s.tradeAsked) return null;
   const seat = s.turn;
   const p = s.players[seat];
@@ -556,19 +619,45 @@ export function aiTradeOffer(s: PGState): Trade | null {
     if (missing.length !== 1) continue;
     const i = missing[0];
     const o = s.owner[i];
-    if (o === null || s.players[o].bankrupt || s.level[i] > 0) continue;
+    if (o === null || s.players[o].bankrupt || !tradeable(s, o).includes(i)) continue;
     const price = Math.round((SPACES[i].price! * 1.6) / 10) * 10;
     if (p.cash - price < 200) continue;
-    return { from: seat, to: o, space: i, price };
+    return { from: seat, to: o, give: [], take: [i], cash: price };
   }
   return null;
 }
 
-/** How a computer owner responds to an offer. */
-export function aiAcceptsTrade(s: PGState, t: Trade, level: AiLevel): boolean {
-  const g = SPACES[t.space].group!;
-  const holdsOthers = groupMembers(g).some((j) => j !== t.space && s.owner[j] === t.to);
-  if (holdsOthers) return false;
-  const need = level >= 4 ? 1.5 : 1.3;
-  return t.price >= SPACES[t.space].price! * need;
+/** What a lot is worth to `seat`: list price, more when it completes (or would break) a district. */
+function lotValue(s: PGState, seat: number, i: number) {
+  const sp = SPACES[i];
+  let v = sp.price ?? 0;
+  const others = sp.group === undefined ? RAILS.filter((r) => r !== i) : groupMembers(sp.group).filter((j) => j !== i);
+  const mine = others.filter((j) => s.owner[j] === seat).length;
+  if (mine === others.length) v *= 2.3;
+  else if (mine > 0) v *= 1.3;
+  return v;
+}
+
+export type TradeReply = { kind: "accept" } | { kind: "decline" } | { kind: "counter"; give: number[]; take: number[]; cash: number };
+
+/**
+ * How a computer responder answers an offer. Higher levels value district completion more and
+ * ask for a premium; when the gap is modest (levels 3+) they counter with a cash adjustment.
+ */
+export function aiRespondTrade(s: PGState, t: Trade, level: AiLevel): TradeReply {
+  const me = t.to;
+  if (tradeProblem(s, t)) return { kind: "decline" };
+  if (level === 1) return Math.random() < 0.5 ? { kind: "accept" } : { kind: "decline" };
+  const received = t.give.reduce((v, i) => v + lotValue(s, me, i), 0) + t.cash;
+  const given = t.take.reduce((v, i) => v + lotValue(s, me, i), 0);
+  const greed = [0, 0.9, 1.05, 1.15, 1.25, 1.35][level];
+  const want = given * greed;
+  if (received >= want && (given > 0 || received > 0)) return { kind: "accept" };
+  const gap = Math.ceil((want - received) / 10) * 10;
+  const newCash = t.cash + gap; // proposer would pay this much in total
+  if (level >= 3 && t.counters < MAX_COUNTERS && gap <= Math.max(150, given * 0.6) && newCash > 0 && s.players[t.from].cash >= newCash) {
+    // in a counter the roles swap: the responder now gives what was asked and receives the cash
+    return { kind: "counter", give: t.take.slice(), take: t.give.slice(), cash: -newCash };
+  }
+  return { kind: "decline" };
 }

@@ -6,7 +6,7 @@ import { useSyncedState } from "@/lib/multiplayer/net";
 import type { MatchResult } from "@/lib/types";
 import { cx } from "@/lib/util";
 import { chooseShot } from "./ai";
-import { BASE_X, BASE_Y, CarromSim, COIN_R, POCKETS, POCKET_R, SIZE, STRIKER_R, freeSpot, initialCoins, type Coin, type CoinKind } from "./physics";
+import { BASE_X, BASE_Y, CarromSim, COIN_R, POCKETS, POCKET_R, SIZE, STRIKER_R, freeSpot, initialCoins, isForwardShot, onBaseline, type Coin, type CoinKind } from "./physics";
 
 interface CarromState {
   coins: Coin[];
@@ -109,6 +109,37 @@ function resolveShot(s: CarromState, pocketed: number[], strikerPocketed: boolea
   return { ...s, coins, scores, fouls, queen, queenBy, turn, shots: s.shots + 1, over, winner, msg: msgs.join(" · ") };
 }
 
+/** An illegal shot (backward, or striker off the baseline): foul, penalty and the turn passes. */
+function illegalShot(s: CarromState, reason: string, names: string[]): CarromState {
+  const t = s.turn;
+  const own = OWN[t];
+  let coins = s.coins;
+  const scores: [number, number] = [...s.scores];
+  const fouls: [number, number] = [...s.fouls];
+  fouls[t] += 1;
+  const returnCoin = (pred: (c: Coin) => boolean) => {
+    const target = coins.find((c) => c.pocketed && pred(c));
+    if (!target) return false;
+    const spot = freeSpot(coins);
+    coins = coins.map((c) => (c.id === target.id ? { ...c, pocketed: false, ...spot } : c));
+    return true;
+  };
+  let penalty = "";
+  if (scores[t] > 0 && returnCoin((c) => c.kind === own)) {
+    scores[t] -= 1;
+    penalty = " (−1, a coin returns)";
+  }
+  let queen = s.queen;
+  let queenBy = s.queenBy;
+  if (s.queen === "pending" && s.queenBy === t) {
+    returnCoin((c) => c.kind === "q");
+    queen = "board";
+    queenBy = null;
+  }
+  const turn = (1 - t) as 0 | 1;
+  return { ...s, coins, scores, fouls, queen, queenBy, turn, shots: s.shots + 1, msg: `Foul! ${reason}${penalty} · ${names[turn]} to shoot` };
+}
+
 export default function CarromGame() {
   const shell = useShell();
   const { config, net, paused, ended } = shell;
@@ -139,13 +170,22 @@ export default function CarromGame() {
     turnOf: (s) => (s.over ? -1 : s.turn),
     validate: (prev, next) =>
       next.shots === prev.shots + 1 &&
+      (!next.lastShot || next.lastShot.id === prev.lastShot?.id || (isForwardShot(prev.turn, next.lastShot.angle) && onBaseline(next.lastShot.x))) &&
       next.coins.length === prev.coins.length &&
       next.scores.every((v, i) => Math.abs(v - prev.scores[i]) <= 12) &&
       next.coins.every((c) => c.x >= 0 && c.x <= SIZE && c.y >= 0 && c.y <= SIZE),
     onRemote: (prev, next) => {
       // replay the opponent's shot locally for the animation, then snap to their settled state
       const sim = simRef.current;
-      if (!sim || !next.lastShot) return;
+      if (!sim) return;
+      if (!next.lastShot || next.lastShot.id === prev.lastShot?.id) {
+        // no new shot: an illegal-shot foul, just flash and snap to the new state
+        if (next.fouls.some((f, i) => f !== prev.fouls[i])) {
+          shell.sound("foul");
+          setFlash((f) => f + 1);
+        }
+        return;
+      }
       sim.setCoins(prev.coins);
       anim.current = { pocketed: [], strikerPocketed: false, calm: 0, remote: next };
       sim.shoot(next.lastShot.x, BASE_Y[prev.turn], next.lastShot.angle, next.lastShot.power);
@@ -175,9 +215,20 @@ export default function CarromGame() {
   const isAiTurn = isAi && state.turn === 1;
   const canAct = !paused && !ended && !animating && !state.over && myTurn && !isAiTurn;
 
+  const foul = (reason: string) => {
+    shell.sound("foul");
+    setFlash((f) => f + 1);
+    setAim(null);
+    setStrikerX(SIZE / 2);
+    commit((s) => illegalShot(s, reason, names));
+  };
+
   const shoot = (x: number, angle: number, power: number) => {
     const sim = simRef.current;
     if (!sim) return;
+    const seat = stateRef.current.turn;
+    if (!onBaseline(x)) return foul("Striker must start on your baseline");
+    if (!isForwardShot(seat, angle)) return foul("Backward shot: the striker must travel away from your baseline");
     anim.current = { pocketed: [], strikerPocketed: false, calm: 0, remote: null };
     sim.shoot(x, BASE_Y[stateRef.current.turn], angle, power);
     stateRef.current = { ...stateRef.current, lastShot: { id: (stateRef.current.lastShot?.id ?? 0) + 1, x, angle, power } };
@@ -333,15 +384,16 @@ export default function CarromGame() {
       // aim guide
       if (!live && aim) {
         const len = 60 + aim.power * 260;
+        const legal = isForwardShot(s.turn, aim.angle);
         ctx.setLineDash([8, 8]);
-        ctx.strokeStyle = "rgba(229,169,60,0.55)";
+        ctx.strokeStyle = legal ? "rgba(229,169,60,0.55)" : "rgba(239,68,68,0.55)";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         ctx.lineTo(sx + Math.cos(aim.angle) * 700, sy + Math.sin(aim.angle) * 700);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.strokeStyle = "#E5A93C";
+        ctx.strokeStyle = legal ? "#E5A93C" : "#EF4444";
         ctx.lineWidth = 6;
         ctx.lineCap = "round";
         ctx.beginPath();
@@ -506,8 +558,10 @@ export default function CarromGame() {
             aria-label="Striker position on baseline"
           />
         </div>
-        <p className={cx("text-xs", !strikerOk && canAct ? "text-alert" : "text-muted")}>
-          {!strikerOk && canAct
+        <p className={cx("text-xs", (!strikerOk || (aim && !isForwardShot(state.turn, aim.angle))) && canAct ? "text-alert" : "text-muted")}>
+          {canAct && aim && !isForwardShot(state.turn, aim.angle)
+            ? "Backward aim! Releasing now is a foul. Drag the other way to shoot forward."
+            : !strikerOk && canAct
             ? "Striker overlaps a coin. Slide it to a clear spot."
             : animating
               ? "…"

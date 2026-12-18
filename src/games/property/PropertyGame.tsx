@@ -12,7 +12,13 @@ import {
   MAX_LEVEL,
   ROUND_LIMIT,
   SPACES,
-  aiAcceptsTrade,
+  MAX_COUNTERS,
+  aiRespondTrade,
+  counterTrade,
+  describeTrade,
+  proposeTrade,
+  tradeProblem,
+  tradeable,
   aiTradeOffer,
   aiUpgrades,
   aiWantsToBuy,
@@ -29,6 +35,7 @@ import {
   settleTrade,
   upgrade,
   type PGState,
+  type Trade,
 } from "./engine";
 
 /** ring position → [row, col] on a 7×7 grid, starting bottom-right and running clockwise */
@@ -45,6 +52,7 @@ export default function PropertyGame() {
   const shell = useShell();
   const { config, net, paused, ended } = shell;
   const isAi = config.mode === "ai";
+  const mode = config.mode;
   const players = net ? net.seats.length : config.players;
   const mySeat = net ? net.mySeat : isAi ? 0 : null;
 
@@ -60,9 +68,20 @@ export default function PropertyGame() {
 
   const [state, commit, myTurn] = useSyncedState<PGState>(() => (shell.resumeState as PGState) ?? initialPG(players, rng(config.seed || 1)), {
     net,
-    turnOf: (s) => (s.phase === "over" ? -1 : s.turn),
+    // while an offer is open, the player who must answer it is the one allowed to act
+    turnOf: (s) => (s.phase === "over" ? -1 : s.trade ? s.trade.to : s.turn),
     validate: (prev, next) => {
       if (next.players.length !== prev.players.length) return false;
+      // a settled trade may move the traded lots between its two parties only
+      if (prev.trade && !next.trade) {
+        const t = prev.trade;
+        for (let i = 0; i < SPACES.length; i++) {
+          if (prev.owner[i] === next.owner[i]) continue;
+          const ok = (t.give.includes(i) && next.owner[i] === t.to) || (t.take.includes(i) && next.owner[i] === t.from);
+          if (!ok) return false;
+        }
+        return true;
+      }
       // ownership may only move to the acting player or back to the bank
       for (let i = 0; i < SPACES.length; i++) {
         if (prev.owner[i] !== next.owner[i] && next.owner[i] !== null && next.owner[i] !== prev.turn) return false;
@@ -77,6 +96,7 @@ export default function PropertyGame() {
   });
 
   const [detail, setDetail] = useState<number | null>(null);
+  const [editor, setEditor] = useState<{ mode: "propose" | "counter"; draft: TradeDraft } | null>(null);
   const seat = state.turn;
   const me = state.players[seat];
   const isAiSeat = (i: number) => isAi && i !== 0;
@@ -105,10 +125,10 @@ export default function PropertyGame() {
         if (lvl === 5 && !me.bankrupt) {
           const offer = aiTradeOffer(s);
           if (offer) {
-            if (isAiSeat(offer.to)) s = settleTrade({ ...s, trade: offer }, aiAcceptsTrade(s, offer, lvl), names);
-            else {
-              // ask the human
-              commit({ ...s, trade: offer });
+            s = negotiateBetweenAis(proposeTrade(s, offer, names));
+            if (s.trade) {
+              // the offer now waits for a human answer
+              commit(s);
               return;
             }
           }
@@ -121,8 +141,47 @@ export default function PropertyGame() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, paused, ended]);
 
-  // AI turn continues after the human answered a trade
+  /** Let computer players answer each other until a human must respond or the deal closes. */
+  function negotiateBetweenAis(s: PGState): PGState {
+    for (let k = 0; k <= MAX_COUNTERS + 1 && s.trade && isAiSeat(s.trade.to); k++) {
+      const reply = aiRespondTrade(s, s.trade, config.aiLevel);
+      if (reply.kind === "counter") {
+        const next = counterTrade(s, reply, names);
+        s = next === s ? settleTrade(s, false, names) : next;
+      } else s = settleTrade(s, reply.kind === "accept", names);
+    }
+    return s;
+  }
+
+  // a computer player answers an offer made to it
+  useEffect(() => {
+    if (!state.trade || !isAiSeat(state.trade.to) || paused || ended) return;
+    const t = setTimeout(() => {
+      const next = negotiateBetweenAis(state);
+      commit(next);
+      const closed = !next.trade;
+      shell.sound(closed && next.log.at(-1)?.startsWith("Deal") ? "coin" : "tap");
+    }, 900);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.trade, paused, ended]);
+
   const respondTrade = (accept: boolean) => act((s) => settleTrade(s, accept, names), accept ? "coin" : "tap");
+
+  const otherPlayers = state.players.map((p, i) => (i !== seat && !p.bankrupt ? i : -1)).filter((i) => i >= 0);
+  const openProposal = () => {
+    setEditor({ mode: "propose", draft: { partner: otherPlayers[0], give: [], take: [], cash: 0 } });
+  };
+  const openCounter = (t: Trade) => {
+    // the responder becomes the proposer: swap sides and flip the cash direction
+    setEditor({ mode: "counter", draft: { partner: t.from, give: t.take.slice(), take: t.give.slice(), cash: -t.cash } });
+  };
+  const submitEditor = (d: TradeDraft) => {
+    if (!editor) return;
+    if (editor.mode === "propose") act((s) => proposeTrade(s, { from: s.turn, to: d.partner, give: d.give, take: d.take, cash: d.cash }, names), "tap");
+    else act((s) => counterTrade(s, { give: d.give, take: d.take, cash: d.cash }, names), "tap");
+    setEditor(null);
+  };
 
   // autosave + finish
   useEffect(() => {
@@ -253,12 +312,12 @@ export default function PropertyGame() {
         <p className="text-sm font-semibold text-accent">
           {state.phase === "over"
             ? `${state.winner !== null ? names[state.winner] : "Nobody"} wins!`
-            : !humanTurn
-              ? `${names[seat]} is thinking…`
-              : net && !myTurn
-                ? `Waiting for ${names[seat]}…`
-                : state.trade
-                  ? "Waiting on a trade offer…"
+            : state.trade
+              ? `${names[state.trade.to]} is considering ${names[state.trade.from]}'s offer…`
+              : !humanTurn
+                ? `${names[seat]} is thinking…`
+                : net && !myTurn
+                  ? `Waiting for ${names[seat]}…`
                   : `${names[seat]}${me.inHold ? " (in Holding)" : ""}: ${state.phase === "roll" ? "roll the dice" : state.phase === "buy" ? `buy ${space.name}?` : "manage or end your turn"}`}
         </p>
         {canAct && state.phase === "roll" && (
@@ -294,6 +353,11 @@ export default function PropertyGame() {
                 ))}
               </div>
             )}
+            {otherPlayers.length > 0 && (
+              <button className="tt-btn w-full" onClick={openProposal}>
+                ⇄ Propose a trade
+              </button>
+            )}
             <button className="tt-btn-primary w-full" onClick={() => act((s) => endTurn(s, names), "tap")}>
               {state.dice && state.dice[0] === state.dice[1] && state.doubles > 0 && !me.inHold ? "Roll again (doubles)" : "End turn"}
             </button>
@@ -301,23 +365,44 @@ export default function PropertyGame() {
         )}
       </div>
 
-      {/* trade offer to a human */}
-      {tradeForHuman && state.trade && (
+      {/* trade offer waiting on a human on this device */}
+      {tradeForHuman && state.trade && !editor && !paused && (
         <Modal>
-          <p className="text-lg font-bold">Offer from {names[state.trade.from]}</p>
-          <p className="mt-1 text-sm text-muted">
-            {names[state.trade.from]} wants to buy <b className="text-ink">{SPACES[state.trade.space].name}</b> (list ${SPACES[state.trade.space].price}) for{" "}
-            <b className="text-accent">${state.trade.price}</b>. It completes their {GROUPS[SPACES[state.trade.space].group!].name} district.
+          <p className="text-xs font-semibold uppercase tracking-wider text-accent">
+            {state.trade.counters > 0 ? `Counter-offer ${state.trade.counters}/${MAX_COUNTERS}` : "Trade offer"}
+            {mode === "local" ? ` · pass to ${names[state.trade.to]}` : ""}
           </p>
-          <div className="mt-4 flex gap-2">
-            <button className="tt-btn flex-1" onClick={() => respondTrade(false)}>
+          <p className="mt-1 text-lg font-bold">
+            {names[state.trade.from]} → {names[state.trade.to]}
+          </p>
+          <TradeSummary t={state.trade} names={names} />
+          {tradeProblem(state, state.trade) && <p className="mt-2 text-xs text-alert">{tradeProblem(state, state.trade)}</p>}
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            <button className="tt-btn-danger" onClick={() => respondTrade(false)}>
               Decline
             </button>
-            <button className="tt-btn-primary flex-1" onClick={() => respondTrade(true)}>
+            <button className="tt-btn" onClick={() => openCounter(state.trade!)} disabled={state.trade.counters >= MAX_COUNTERS}>
+              Counter
+            </button>
+            <button className="tt-btn-primary" onClick={() => respondTrade(true)} disabled={Boolean(tradeProblem(state, state.trade))}>
               Accept
             </button>
           </div>
         </Modal>
+      )}
+
+      {/* trade builder: new proposal or counter-offer */}
+      {editor && (
+        <TradeEditor
+          state={state}
+          names={names}
+          me={editor.mode === "propose" ? seat : state.trade!.to}
+          partners={editor.mode === "propose" ? otherPlayers : [state.trade!.from]}
+          initial={editor.draft}
+          title={editor.mode === "propose" ? "Propose a trade" : `Counter ${names[state.trade!.from]}'s offer`}
+          onCancel={() => setEditor(null)}
+          onSubmit={submitEditor}
+        />
       )}
 
       {/* space detail */}
@@ -359,5 +444,149 @@ function SpaceDetail({ state, i, names }: { state: PGState; i: number; names: st
         </div>
       )}
     </div>
+  );
+}
+
+export interface TradeDraft {
+  partner: number;
+  give: number[];
+  take: number[];
+  /** positive: you pay them; negative: they pay you */
+  cash: number;
+}
+
+function Lots({ xs }: { xs: number[] }) {
+  return <span className="flex flex-wrap gap-1">{xs.length ? xs.map((i) => <LotChip key={i} i={i} />) : <span className="text-dim">nothing</span>}</span>;
+}
+
+function TradeSummary({ t, names }: { t: Omit<Trade, "counters">; names: string[] }) {
+  return (
+    <div className="mt-3 space-y-2 text-sm">
+      <div className="rounded-xl border border-line bg-bg p-2.5">
+        <p className="mb-1 text-[11px] text-dim">{names[t.from]} gives</p>
+        <Lots xs={t.give} />
+        {t.cash > 0 && <p className="mt-1 font-mono text-accent">+ ${t.cash}</p>}
+      </div>
+      <div className="rounded-xl border border-line bg-bg p-2.5">
+        <p className="mb-1 text-[11px] text-dim">{names[t.to]} gives</p>
+        <Lots xs={t.take} />
+        {t.cash < 0 && <p className="mt-1 font-mono text-accent">+ ${-t.cash}</p>}
+      </div>
+    </div>
+  );
+}
+
+function LotChip({ i, active, onClick }: { i: number; active?: boolean; onClick?: () => void }) {
+  const sp = SPACES[i];
+  const g = sp.group !== undefined ? GROUPS[sp.group] : null;
+  const Tag = onClick ? "button" : "span";
+  return (
+    <Tag
+      onClick={onClick}
+      className={cx(
+        "inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs",
+        onClick ? (active ? "border-valid bg-valid/10 text-ink" : "border-line text-muted") : "border-line text-ink",
+      )}
+    >
+      <span className="h-3 w-1.5 rounded-sm" style={{ background: g ? g.tone : "repeating-linear-gradient(0deg,#F5F5F5 0 2px,#0A0A0A 2px 4px)" }} />
+      {sp.name} <span className="text-dim">${sp.price}</span>
+    </Tag>
+  );
+}
+
+function TradeEditor({
+  state,
+  names,
+  me,
+  partners,
+  initial,
+  title,
+  onCancel,
+  onSubmit,
+}: {
+  state: PGState;
+  names: string[];
+  me: number;
+  partners: number[];
+  initial: TradeDraft;
+  title: string;
+  onCancel: () => void;
+  onSubmit: (d: TradeDraft) => void;
+}) {
+  const [d, setD] = useState<TradeDraft>(initial);
+  const mine = tradeable(state, me);
+  const theirs = tradeable(state, d.partner);
+  const toggle = (key: "give" | "take", i: number) => setD((x) => ({ ...x, [key]: x[key].includes(i) ? x[key].filter((j) => j !== i) : [...x[key], i] }));
+  const problem = tradeProblem(state, { from: me, to: d.partner, give: d.give, take: d.take, cash: d.cash });
+  const pay = Math.abs(d.cash);
+  const direction = d.cash >= 0 ? "you" : "them";
+  return (
+    <Modal onClose={onCancel}>
+      <p className="text-lg font-bold">{title}</p>
+      {partners.length > 1 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {partners.map((p) => (
+            <button
+              key={p}
+              onClick={() => setD({ partner: p, give: d.give, take: [], cash: d.cash })}
+              className={cx("rounded-full border px-3 py-1 text-xs font-semibold", d.partner === p ? "border-accent bg-accent text-bg" : "border-line text-muted")}
+            >
+              {names[p]}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mt-3 max-h-[46vh] space-y-3 overflow-y-auto">
+        <div>
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-dim">You give ({names[me]})</p>
+          <div className="flex flex-wrap gap-1">
+            {mine.length ? mine.map((i) => <LotChip key={i} i={i} active={d.give.includes(i)} onClick={() => toggle("give", i)} />) : <span className="text-xs text-dim">No tradeable lots</span>}
+          </div>
+        </div>
+        <div>
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-dim">You get ({names[d.partner]})</p>
+          <div className="flex flex-wrap gap-1">
+            {theirs.length ? theirs.map((i) => <LotChip key={i} i={i} active={d.take.includes(i)} onClick={() => toggle("take", i)} />) : <span className="text-xs text-dim">No tradeable lots</span>}
+          </div>
+        </div>
+        <div>
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-dim">Cash</p>
+          <div className="flex items-center gap-2">
+            <div className="grid grid-cols-2 gap-1 rounded-xl bg-bg p-1 text-xs">
+              {(["you", "them"] as const).map((k) => (
+                <button key={k} onClick={() => setD((x) => ({ ...x, cash: k === "you" ? Math.abs(x.cash) : -Math.abs(x.cash) }))} className={cx("rounded-lg px-2 py-1 font-semibold", direction === k ? "bg-surface-2 text-ink" : "text-dim")}>
+                  {k === "you" ? "You pay" : "They pay"}
+                </button>
+              ))}
+            </div>
+            <input
+              type="number"
+              min={0}
+              step={10}
+              inputMode="numeric"
+              className="tt-input w-28 font-mono"
+              value={pay}
+              onChange={(e) => {
+                const v = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                setD((x) => ({ ...x, cash: x.cash < 0 ? -v : v }));
+              }}
+              aria-label="Cash amount"
+            />
+          </div>
+          <p className="mt-1 text-[11px] text-dim">
+            You have ${state.players[me].cash} · {names[d.partner]} has ${state.players[d.partner].cash}
+          </p>
+        </div>
+      </div>
+      <p className={cx("mt-3 min-h-4 text-xs", problem ? "text-alert" : "text-muted")}>{problem ?? describeTrade({ from: me, to: d.partner, give: d.give, take: d.take, cash: d.cash }, names)}</p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button className="tt-btn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="tt-btn-primary" disabled={Boolean(problem)} onClick={() => onSubmit(d)}>
+          Send offer
+        </button>
+      </div>
+    </Modal>
   );
 }

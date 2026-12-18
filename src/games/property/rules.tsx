@@ -15,6 +15,12 @@ export const propertyRules = (
       <li>With a full district you can add up to 4 upgrade levels per lot, building evenly across the district.</li>
       <li>Rent multiplies sharply with each level (×4, ×10, ×22, ×34 base).</li>
     </ul>
+    <h3>Trading</h3>
+    <ul>
+      <li>During your turn (after rolling), tap <b>Propose a trade</b>: pick a player, the lots each side gives, and cash in either direction.</li>
+      <li>The other player can <b>accept</b>, <b>decline</b> or <b>counter</b> with their own terms. Up to 3 counter-offers per negotiation.</li>
+      <li>Lots in a district with upgrades can&apos;t be traded until the upgrades are sold.</li>
+    </ul>
     <h3>Holding</h3>
     <ul>
       <li>While held, roll for doubles to leave, pay $50, or use a Release Pass. After three failed rolls you pay $50 and move.</li>
@@ -32,5 +38,6 @@ export const propertyRules = (
       <li><b>4</b> builds toward full districts and upgrades them</li>
       <li><b>5</b> return-on-investment buying, danger-aware reserves, best-value upgrades and buyout offers to complete districts</li>
     </ul>
+    <p className="mt-2">Every computer player answers your trade offers. From level 3 up they counter with a cash ask when a deal is close, and higher levels demand a bigger premium for lots that complete a district.</p>
   </>
 );

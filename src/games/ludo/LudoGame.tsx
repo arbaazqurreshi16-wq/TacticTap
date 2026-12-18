@@ -6,7 +6,7 @@ import { useSyncedState } from "@/lib/multiplayer/net";
 import type { MatchResult } from "@/lib/types";
 import { cx } from "@/lib/util";
 import { LUDO_STYLE, TokenShape } from "./tokens";
-import { HOME, HOME_COL, LAST_TRACK, SAFE, START, TRACK, YARD, applyMove, chooseToken, initialLudo, movableTokens, passTurn, type LudoState } from "./engine";
+import { HOME, HOME_COL, LAST_TRACK, SAFE, START, TRACK, YARD, applyMove, applyRoll, chooseToken, initialLudo, movableTokens, passTurn, type LudoState } from "./engine";
 
 const C = 40; // cell size in svg units
 
@@ -78,12 +78,15 @@ export default function LudoGame() {
   const isAi = config.mode === "ai";
   const players = net ? net.seats.length : config.players;
 
-  const [state, commit, myTurn] = useSyncedState<LudoState>(() => (shell.resumeState as LudoState) ?? initialLudo(players), {
+  const [flash, setFlash] = useState(0);
+  const [state, commit, myTurn, stateRef] = useSyncedState<LudoState>(() => (shell.resumeState as LudoState) ?? initialLudo(players), {
     net,
     turnOf: (s) => (s.phase === "over" ? -1 : s.turn),
     validate: (prev, next) => {
       if (prev.phase === "roll") {
         if (next.phase === "move") return next.dice !== null && next.dice >= 1 && next.dice <= 6 && JSON.stringify(next.tokens) === JSON.stringify(prev.tokens);
+        // third six: the turn is forfeited and the streak's moves are undone
+        if (next.forfeit) return next.dice === 6 && (prev.sixes ?? 0) === 2 && JSON.stringify(next.tokens) === JSON.stringify(prev.streakStart?.tokens ?? prev.tokens);
         // roll with no legal move → pass
         return next.turn === (prev.turn + 1) % prev.colors.length && JSON.stringify(next.tokens) === JSON.stringify(prev.tokens);
       }
@@ -95,7 +98,10 @@ export default function LudoGame() {
       return false;
     },
     onRemote: (prev, next) => {
-      if (next.dice && next.dice !== prev.dice) shell.sound("dice");
+      if (next.forfeit) {
+        shell.sound("foul");
+        setFlash((f) => f + 1);
+      } else if (next.dice && next.dice !== prev.dice) shell.sound("dice");
       else if (next.moves !== prev.moves) shell.sound(next.captures.some((c, i) => c !== prev.captures[i]) ? "capture" : "move");
     },
   });
@@ -124,11 +130,12 @@ export default function LudoGame() {
     setTimeout(() => {
       setRolling(false);
       const dice = 1 + Math.floor(Math.random() * 6);
-      commit((s) => {
-        const ms = movableTokens(s, s.colors[s.turn], dice);
-        if (!ms.length) return { ...s, dice, phase: "move", log: `${names[s.turn]} rolled ${dice}. No legal move.` };
-        return { ...s, dice, phase: "move", rollId: s.rollId + 1, log: `${names[s.turn]} rolled ${dice}.` };
-      });
+      const next = applyRoll(stateRef.current, dice, names);
+      commit(next);
+      if (next.forfeit) {
+        shell.sound("foul");
+        setFlash((f) => f + 1);
+      }
     }, 520);
   };
 
@@ -233,6 +240,8 @@ export default function LudoGame() {
         ))}
       </div>
 
+      <div className="relative">
+      {flash > 0 && <div key={flash} className="tt-flash pointer-events-none absolute inset-0 z-10 rounded-xl bg-alert" />}
       <svg viewBox="0 0 600 600" className="block aspect-square w-full touch-manipulation select-none rounded-xl border border-line bg-surface">
         {/* yards */}
         {YARD.map(([r, c], color) => {
@@ -293,6 +302,7 @@ export default function LudoGame() {
           );
         })}
       </svg>
+      </div>
 
       <div className="tt-card flex items-center gap-3 p-3">
         <Die value={state.dice} rolling={rolling} active={canAct && state.phase === "roll"} disabled={!canAct || state.phase !== "roll"} onClick={roll} />
@@ -310,7 +320,12 @@ export default function LudoGame() {
                       ? "Tap a highlighted token to move"
                       : "No legal move"}
           </p>
-          <p className="truncate text-xs text-muted">{state.log}</p>
+          <p className={cx("truncate text-xs", state.forfeit ? "text-alert" : "text-muted")}>{state.log}</p>
+          {(state.sixes ?? 0) > 0 && state.phase !== "over" && (
+            <p className="text-[10px] text-accent">
+              Six streak: {state.sixes}/3{state.sixes === 2 ? ". Another 6 forfeits the turn" : ""}
+            </p>
+          )}
         </div>
       </div>
     </div>

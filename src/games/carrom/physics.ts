@@ -14,6 +14,17 @@ export const BASE_Y = [SIZE - 86, 86]; // baseline y for player 0 (bottom) and 1
 export const BASE_X: [number, number] = [118, SIZE - 118];
 export const MAX_SPEED = 26;
 
+/**
+ * Shots must travel forward, away from the shooter's own baseline. A small sideways tolerance is
+ * allowed; anything flatter or pointing back toward the shooter's edge is an illegal (foul) shot.
+ */
+export const MIN_FORWARD = 0.08;
+export function isForwardShot(seat: 0 | 1, angle: number) {
+  const forward = seat === 0 ? -Math.sin(angle) : Math.sin(angle);
+  return forward >= MIN_FORWARD;
+}
+export const onBaseline = (x: number) => x >= BASE_X[0] - 0.5 && x <= BASE_X[1] + 0.5;
+
 export type CoinKind = "w" | "b" | "q";
 export interface Coin {
   id: number;

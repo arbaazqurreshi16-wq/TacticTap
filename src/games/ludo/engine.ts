@@ -50,6 +50,12 @@ export interface LudoState {
   winner: number | null; // seat index
   log: string;
   rollId: number;
+  /** consecutive sixes rolled by the current player */
+  sixes?: number;
+  /** board as it was before the current six-streak started, restored on a third six */
+  streakStart?: { tokens: number[][]; captures: number[]; moves: number } | null;
+  /** set when the last roll forfeited the turn (third six) */
+  forfeit?: boolean;
 }
 
 export function initialLudo(players: number): LudoState {
@@ -65,6 +71,9 @@ export function initialLudo(players: number): LudoState {
     winner: null,
     log: "Roll the die. A 6 releases a token.",
     rollId: 0,
+    sixes: 0,
+    streakStart: null,
+    forfeit: false,
   };
 }
 
@@ -136,6 +145,10 @@ export function applyMove(s: LudoState, ti: number, names: string[]): MoveOutcom
       phase: won ? "over" : "roll",
       winner: won ? s.turn : null,
       turn: won || extra ? s.turn : (s.turn + 1) % s.colors.length,
+      // the six-streak only survives while the same player keeps rolling sixes
+      sixes: won || extra ? (s.sixes ?? 0) : 0,
+      streakStart: won || extra ? (s.streakStart ?? null) : null,
+      forfeit: false,
       log,
     },
     captured,
@@ -144,9 +157,41 @@ export function applyMove(s: LudoState, ti: number, names: string[]): MoveOutcom
   };
 }
 
+/**
+ * Roll the die for the current seat. A third consecutive 6 forfeits the turn: every move made during
+ * the streak is undone (tokens and captures restored) and play passes to the next seat.
+ */
+export function applyRoll(s: LudoState, dice: number, names: string[]): LudoState {
+  const who = names[s.turn];
+  if (dice !== 6) {
+    const ms = movableTokens(s, s.colors[s.turn], dice);
+    return { ...s, dice, phase: "move", sixes: 0, streakStart: null, forfeit: false, rollId: s.rollId + 1, log: ms.length ? `${who} rolled ${dice}.` : `${who} rolled ${dice}. No legal move.` };
+  }
+  const sixes = (s.sixes ?? 0) + 1;
+  const streakStart = sixes === 1 ? { tokens: s.tokens.map((t) => t.slice()), captures: s.captures.slice(), moves: s.moves } : (s.streakStart ?? null);
+  if (sixes >= 3) {
+    const next = (s.turn + 1) % s.colors.length;
+    return {
+      ...s,
+      tokens: streakStart ? streakStart.tokens.map((t) => t.slice()) : s.tokens,
+      captures: streakStart ? streakStart.captures.slice() : s.captures,
+      dice,
+      phase: "roll",
+      turn: next,
+      sixes: 0,
+      streakStart: null,
+      forfeit: true,
+      rollId: s.rollId + 1,
+      log: `${who} rolled three 6s in a row: turn forfeited and this turn's moves undone. ${names[next]} to roll.`,
+    };
+  }
+  const ms = movableTokens(s, s.colors[s.turn], dice);
+  return { ...s, dice, phase: "move", sixes, streakStart, forfeit: false, rollId: s.rollId + 1, log: ms.length ? `${who} rolled a 6 (${sixes} in a row).` : `${who} rolled a 6. No legal move.` };
+}
+
 export function passTurn(s: LudoState, names: string[]): LudoState {
   const next = (s.turn + 1) % s.colors.length;
-  return { ...s, dice: null, phase: "roll", turn: next, log: `No move for ${names[s.turn]}. ${names[next]} to roll.` };
+  return { ...s, dice: null, phase: "roll", turn: next, sixes: 0, streakStart: null, forfeit: false, log: `No move for ${names[s.turn]}. ${names[next]} to roll.` };
 }
 
 /* ---------------- AI ---------------- */

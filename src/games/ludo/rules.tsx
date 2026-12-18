@@ -6,6 +6,9 @@ export const ludoRules = (
       <li>Tap the die to roll, then tap a highlighted (teal ring) token to move it.</li>
       <li>A token leaves its base only on a <b>6</b>, onto your start square.</li>
       <li>Rolling a 6, capturing, or bringing a token home earns an <b>extra roll</b>.</li>
+      <li>
+        <b>Three 6s in a row</b> forfeits the turn: every move made during that streak is undone and play passes on.
+      </li>
       <li>If no token can move, the turn passes automatically.</li>
     </ul>
     <h3>Capturing &amp; safety</h3>

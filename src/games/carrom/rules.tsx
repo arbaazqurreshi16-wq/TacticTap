@@ -15,6 +15,9 @@ export const carromRules = (
     <h3>Fouls</h3>
     <ul>
       <li>Pocketing the striker is a foul: your turn ends, you lose a point and one of your pocketed coins returns to the centre.</li>
+      <li>
+        The striker must start on your baseline and travel <b>forward</b>, away from your own edge. A backward or sideways shot is a foul with the same penalty. The aim line turns red before you release an illegal shot.
+      </li>
     </ul>
     <h3>Winning</h3>
     <p>The board ends when every coin of one colour is pocketed. Higher score wins; on a tie, the player who cleared their colour wins.</p>
