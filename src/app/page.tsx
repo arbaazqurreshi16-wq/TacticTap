@@ -1,69 +1,64 @@
-import Image from "next/image";
+import Link from "next/link";
+import { GameIcon } from "@/components/GameIcons";
+import { UserBadge } from "@/components/UserBadge";
+import { GAMES } from "@/lib/games";
 
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="mx-auto flex min-h-dvh max-w-3xl flex-col px-4 pb-10 pt-5">
+      <header className="mb-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <svg viewBox="0 0 512 512" className="h-8 w-8" aria-hidden>
+            <rect width="512" height="512" rx="96" fill="#141414" />
+            <g transform="translate(96 96)">
+              <rect width="160" height="160" fill="#F5F5F5" />
+              <rect x="160" y="160" width="160" height="160" fill="#F5F5F5" />
+            </g>
+            <circle cx="256" cy="256" r="58" fill="#E5A93C" />
+          </svg>
+          <div>
+            <p className="text-lg font-black leading-none tracking-tight">TacticTap</p>
+            <p className="text-[11px] text-dim">No ads. Instant play.</p>
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+        <UserBadge />
+      </header>
+
+      <section className="mb-4 grid grid-cols-2 gap-3">
+        <Link href="/multiplayer" className="tt-card group flex flex-col gap-1 p-4 transition hover:border-valid">
+          <span className="text-xs font-semibold uppercase tracking-wider text-valid">Online</span>
+          <span className="font-bold">Multiplayer</span>
+          <span className="text-xs text-muted">Create or join a room with a 6-character code</span>
+        </Link>
+        <Link href="/history" className="tt-card group flex flex-col gap-1 p-4 transition hover:border-accent">
+          <span className="text-xs font-semibold uppercase tracking-wider text-accent">Records</span>
+          <span className="font-bold">Match History</span>
+          <span className="text-xs text-muted">Results, durations and moves for every game</span>
+        </Link>
+      </section>
+
+      <h2 className="mb-3 mt-2 text-xs font-semibold uppercase tracking-wider text-dim">Games</h2>
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {GAMES.map((g) => (
+          <Link key={g.id} href={g.href} className="tt-card group flex items-center gap-4 p-4 transition hover:border-accent active:scale-[0.99]">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border border-line bg-bg text-board-light transition group-hover:text-accent">
+              <GameIcon id={g.id} className="h-11 w-11" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold">{g.name}</p>
+              <p className="text-xs text-muted">{g.tagline}</p>
+              <div className="mt-2 flex flex-wrap gap-1">
+                <span className="tt-chip">AI 1–5</span>
+                <span className="tt-chip">Pass &amp; Play</span>
+                <span className="tt-chip">{g.minPlayers === g.maxPlayers ? `${g.minPlayers}P` : `${g.minPlayers}–${g.maxPlayers}P`}</span>
+              </div>
+            </div>
+            <span className="text-dim transition group-hover:translate-x-0.5 group-hover:text-accent">→</span>
+          </Link>
+        ))}
+      </section>
+
+      <footer className="mt-auto pt-10 text-center text-[11px] text-dim">Works offline once loaded · Install from your browser menu</footer>
     </div>
   );
 }

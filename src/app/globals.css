@@ -1,26 +1,89 @@
 @import "tailwindcss";
 
+/* TacticTap design system. Every colour used by the app comes from these tokens. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --tt-bg: #0a0a0a; /* hub shell */
+  --tt-surface: #141414; /* cards */
+  --tt-surface-2: #1b1b1b;
+  --tt-border: #262626;
+  --tt-text: #f5f5f5;
+  --tt-muted: #a3a3a3;
+  --tt-dim: #737373;
+
+  /* strict black & white board theme */
+  --tt-board-dark: #0a0a0a;
+  --tt-board-dark-2: #1f1f1f;
+  --tt-board-light: #f5f5f5;
+  --tt-board-light-2: #d4d4d4;
+
+  --tt-accent: #e5a93c; /* active turns, primary buttons, aim guides */
+  --tt-valid: #2ec4b6; /* valid moves, selection rings, wins */
+  --tt-alert: #ef4444; /* fouls, illegal moves, end/resign */
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--tt-bg);
+  --color-surface: var(--tt-surface);
+  --color-surface-2: var(--tt-surface-2);
+  --color-line: var(--tt-border);
+  --color-ink: var(--tt-text);
+  --color-muted: var(--tt-muted);
+  --color-dim: var(--tt-dim);
+  --color-board-dark: var(--tt-board-dark);
+  --color-board-dark-2: var(--tt-board-dark-2);
+  --color-board-light: var(--tt-board-light);
+  --color-board-light-2: var(--tt-board-light-2);
+  --color-accent: var(--tt-accent);
+  --color-valid: var(--tt-valid);
+  --color-alert: var(--tt-alert);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html,
+body {
+  background: var(--tt-bg);
+  color: var(--tt-text);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+}
+
+@layer components {
+  .tt-card {
+    @apply rounded-2xl border border-line bg-surface;
+  }
+  .tt-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-surface-2 px-4 py-2.5 text-sm font-semibold text-ink transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 hover:border-dim;
+  }
+  .tt-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-bold text-bg transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 hover:brightness-110;
+  }
+  .tt-btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-alert/60 bg-alert/10 px-4 py-2.5 text-sm font-semibold text-alert transition active:scale-[0.98] disabled:opacity-40 hover:bg-alert/20;
+  }
+  .tt-input {
+    @apply w-full rounded-xl border border-line bg-bg px-3 py-2.5 text-sm text-ink outline-none placeholder:text-dim focus:border-accent;
+  }
+  .tt-chip {
+    @apply inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-0.5 text-xs text-muted;
+  }
+}
+
+@keyframes tt-flash {
+  0% { opacity: 0.55; }
+  100% { opacity: 0; }
+}
+.tt-flash {
+  animation: tt-flash 0.6s ease-out forwards;
+}
+@keyframes tt-pop {
+  0% { transform: scale(0.96); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.tt-pop {
+  animation: tt-pop 0.18s ease-out;
 }
