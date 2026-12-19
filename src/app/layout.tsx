@@ -6,6 +6,14 @@ export const metadata: Metadata = {
   title: { default: "TacticTap", template: "%s · TacticTap" },
   description: "Zero-ad board-game hub: Chess, Ludo, Property Grid, Cipher Grid and Carrom. Play vs computer, pass & play, or online.",
   applicationName: "TacticTap",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+  },
   appleWebApp: { capable: true, title: "TacticTap", statusBarStyle: "black-translucent" },
 };
 

@@ -13,6 +13,8 @@ Five games, each playable against a 5-level computer opponent, as local pass & p
 
 Other routes: `/` hub, `/multiplayer` rooms, `/history` saved matches, `/login` email/password or guest.
 
+Deploy: import the repo in Vercel (framework preset Next.js) and add the two Supabase env vars if you use them.
+
 ## Quick start
 
 ```bash
@@ -95,16 +97,37 @@ Tokens live in `src/app/globals.css` and are exposed to Tailwind as `bg-bg`, `bg
 | valid | `#2EC4B6` | legal moves, selection rings, wins |
 | alert | `#EF4444` | fouls, illegal moves, end/resign |
 
-## PWA and Android
+## PWA (offline)
 
-`app/manifest.ts` and `public/sw.js` make the app installable and playable offline after the first visit.
-To ship an Android `.aab`, wrap the app with Capacitor (`npx cap add android`), either pointing `server.url` at the
-Vercel deployment or bundling a static export as `webDir`.
+- `public/manifest.webmanifest` with PNG, maskable and SVG icons (`public/icons/`), so Chrome and Android offer **Install app**.
+- `public/sw.js` precaches every route on install, caches static chunks as they load, and the hub warms each game's
+  code in the background. After one online visit all five games, history and pass & play work fully offline.
+- Online rooms and Supabase sync need a connection; finished matches are queued locally and uploaded later.
+
+## Android (.aab) with Capacitor
+
+The `android/` folder is a ready Capacitor 9 project (app id `app.tactictap.hub`, TacticTap launcher icons, dark splash).
+The web app is bundled into it as a static export (`next build` with `NEXT_OUTPUT=export` → `out/`).
+
+Requirements: **Node 24+** (Capacitor CLI 9), Android Studio / Android SDK, JDK 21.
+
+```bash
+npm run android:sync     # static export into out/ and copy it into android/
+npm run android:open     # open in Android Studio (run on a device/emulator)
+npm run android:bundle   # release .aab at android/app/build/outputs/bundle/release/
+```
+
+For a Play Store upload, create a signing key in Android Studio (Build → Generate Signed Bundle) or add a
+`signingConfigs.release` block to `android/app/build.gradle`. Supabase env vars are inlined at build time, so set them
+before `android:sync` if you want accounts and online rooms in the app.
 
 ## Scripts
 
 ```bash
-npm run dev     # development server
-npm run build   # production build
-npm run lint    # eslint
+npm run dev            # development server
+npm run build          # production build (Vercel)
+npm run build:static   # static export to out/ (Capacitor webDir)
+npm run typecheck      # tsc --noEmit
+npm run lint           # eslint
+npm run android:sync   # static export + cap sync android
 ```
