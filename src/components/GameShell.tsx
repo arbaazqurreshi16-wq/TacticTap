@@ -414,7 +414,7 @@ export default function GameShell({ game, rules, setupExtras, defaultPlayers, on
       )}
 
       {/* rules drawer */}
-      <div className={cx("fixed inset-0 z-40 transition", rulesOpen ? "pointer-events-auto" : "pointer-events-none")} aria-hidden={!rulesOpen}>
+      <div className={cx("fixed inset-0 z-40 transition-[visibility] duration-200", rulesOpen ? "pointer-events-auto visible" : "pointer-events-none invisible")} aria-hidden={!rulesOpen}>
         <div className={cx("absolute inset-0 bg-black/60 transition-opacity", rulesOpen ? "opacity-100" : "opacity-0")} onClick={() => setRulesOpen(false)} />
         <aside
           className={cx(
