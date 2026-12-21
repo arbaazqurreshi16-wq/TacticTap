@@ -3,7 +3,7 @@
  * - Static assets (/_next/static, icons, manifest): cache-first, filled as they load.
  * - On install every route is precached; the app also warms each game's code chunk after load,
  *   so all five games work offline after a single online visit. */
-const VERSION = "tt-v2";
+const VERSION = "tt-v3";
 const PAGES = ["/", "/history/", "/multiplayer/", "/login/", "/games/chess/", "/games/ludo/", "/games/carrom/", "/games/property-tycoon/", "/games/cipher-grid/"];
 const ASSETS = ["/icon.svg", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png", "/icons/apple-touch-icon.png"];
 

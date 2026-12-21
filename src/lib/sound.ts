@@ -4,13 +4,24 @@
 export type SoundName = "tap" | "move" | "capture" | "dice" | "start" | "pause" | "win" | "lose" | "foul" | "pocket" | "hit" | "tick" | "coin";
 
 let ctx: AudioContext | null = null;
-let muted = typeof window !== "undefined" && localStorage.getItem("tt-muted") === "1";
+function readMuted() {
+  try {
+    return typeof window !== "undefined" && localStorage.getItem("tt-muted") === "1";
+  } catch {
+    return false; // storage blocked (private mode, some WebViews)
+  }
+}
+let muted = readMuted();
 const listeners = new Set<(m: boolean) => void>();
 
 export const isMuted = () => muted;
 export function setMuted(m: boolean) {
   muted = m;
-  localStorage.setItem("tt-muted", m ? "1" : "0");
+  try {
+    localStorage.setItem("tt-muted", m ? "1" : "0");
+  } catch {
+    /* storage blocked: keep the in-memory value */
+  }
   listeners.forEach((l) => l(m));
 }
 export function onMuteChange(l: (m: boolean) => void) {
@@ -25,7 +36,7 @@ function ac() {
     if (!C) return null;
     ctx = new C();
   }
-  if (ctx.state === "suspended") void ctx.resume();
+  if (ctx.state === "suspended") ctx.resume().catch(() => undefined);
   return ctx;
 }
 
@@ -64,8 +75,17 @@ function noise(dur: number, gain = 0.2, delay = 0, hp = 800) {
   src.start(t);
 }
 
+/** Play a sound effect. Never throws: audio is optional and must not break game flow. */
 export function play(name: SoundName, intensity = 1) {
   if (muted) return;
+  try {
+    playUnsafe(name, intensity);
+  } catch {
+    /* Web Audio unavailable or blocked by the browser/WebView */
+  }
+}
+
+function playUnsafe(name: SoundName, intensity: number) {
   switch (name) {
     case "tap":
       return tone(660, 0.05, "triangle", 0.08);

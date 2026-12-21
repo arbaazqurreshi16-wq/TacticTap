@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from "react";
 import { useAuth } from "@/lib/auth";
 import { gameMeta } from "@/lib/games";
 import { autosave as persistAutosave, clearSave, loadSave, saveMatch } from "@/lib/history";
@@ -321,7 +321,7 @@ export default function GameShell({ game, rules, setupExtras, defaultPlayers, on
         <main className="relative flex-1">
           {phase !== "setup" && (
             <div key={matchKey} className={cx("relative", paused && "pointer-events-none select-none")} aria-hidden={paused}>
-              {children}
+              <GameErrorBoundary onBack={() => setPhase("setup")}>{children}</GameErrorBoundary>
             </div>
           )}
 
@@ -459,6 +459,7 @@ function SetupPanel({
   onDiscard: () => void;
 }) {
   const meta = gameMeta(game);
+  const ready = useHydrated();
   return (
     <div className="tt-card tt-pop space-y-5 p-4 sm:p-6">
       {saved && (
@@ -536,11 +537,64 @@ function SetupPanel({
 
       {extras?.(config, setConfig)}
 
-      <button className="tt-btn-primary w-full py-3 text-base" onClick={onStart}>
-        Start Game
+      <button className="tt-btn-primary w-full py-3 text-base" onClick={onStart} disabled={!ready} aria-busy={!ready}>
+        {ready ? "Start Game" : "Loading…"}
       </button>
     </div>
   );
+}
+
+/**
+ * The setup screen is prerendered, so on a slow phone its buttons are visible before React has
+ * attached any click handlers; taps in that window are silently lost. This is false on the server
+ * and during hydration, and true once the page is interactive.
+ */
+const noopSubscribe = () => () => undefined;
+function useHydrated() {
+  return useSyncExternalStore(
+    noopSubscribe,
+    () => true,
+    () => false,
+  );
+}
+
+/** Shows a readable error instead of a blank screen if a game fails to load or crashes. */
+class GameErrorBoundary extends Component<{ children: ReactNode; onBack: () => void }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[TacticTap] game crashed", error, info.componentStack);
+  }
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const chunk = /chunk|dynamically imported module|Loading CSS/i.test(error.message);
+    return (
+      <div className="tt-card p-5 text-center" role="alert">
+        <p className="text-lg font-bold">{chunk ? "The game didn’t finish loading" : "Something went wrong"}</p>
+        <p className="mt-1 text-sm text-muted">
+          {chunk ? "The app was probably updated. Reload to get the latest version." : "The match couldn’t start on this device."}
+        </p>
+        <p className="mt-2 break-words font-mono text-[11px] text-dim">{error.message}</p>
+        <div className="mt-4 flex gap-2">
+          <button className="tt-btn-primary flex-1" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+          <button
+            className="tt-btn flex-1"
+            onClick={() => {
+              this.setState({ error: null });
+              this.props.onBack();
+            }}
+          >
+            Back to setup
+          </button>
+        </div>
+      </div>
+    );
+  }
 }
 
 function ClockChip({ getElapsedMs, paused }: { getElapsedMs: () => number; paused: boolean }) {
